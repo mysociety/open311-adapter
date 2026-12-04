@@ -7,5 +7,7 @@ statuses_to_show_notes_for: []
 category_mapping:
   categoryA:
     name: "Category A"
+    create_field_overrides:
+      Field: "Value"
   categoryB:
     name: "Category B"

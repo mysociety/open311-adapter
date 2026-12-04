@@ -18,6 +18,8 @@ Open311::Endpoint::Integration::Ezytreev; - An integration with the Ezytreev bac
 
 Services are provided statically in the config under the C<category_mapping> key
 with mappings from the Ezytreev C<EnquiryType> to C<name> and C<group> mappings.
+Additionally, a mapping for fields to set in the C<UpdateEnquiry> call made when
+creating the C<Enquiry> for the C<EnquiryType> can be given under C<create_field_overrides>.
 
 C<forward_status_mapping> maps from FixMyStreet extended statuses to Ezytreev C<EnquiryStatusCode>.
 
@@ -95,13 +97,10 @@ sub services {
     return @services;
 }
 
-sub post_service_request {
-    my ($self, $service, $args) = @_;
-    die "No such service" unless $service;
+sub process_service_request_args {
+    my ($self, $crm_xref, $service, $args) = @_;
 
-    my $crm_xref = "fms:" . $args->{attributes}->{fixmystreet_id};
-
-    my $response = $self->ezytreev->update_enquiry({
+    my $payload = {
         CRMXRef => $crm_xref,
         EnquiryDescription => $args->{description},
         Forename => $args->{first_name},
@@ -113,7 +112,25 @@ sub post_service_request {
         EnquiryOX => $args->{attributes}->{easting},
         EnquiryOY => $args->{attributes}->{northing},
         TreeCodes => $args->{attributes}->{tree_code},
-    });
+    };
+
+    my $service_code = $args->{service_code};
+    my $service_config = $self->category_mapping->{$service_code};
+    my $create_field_overrides = $service_config->{create_field_overrides};
+    foreach my $field (keys %$create_field_overrides) {
+        $payload->{$field} = $create_field_overrides->{$field};
+    }
+
+    return $payload;
+}
+
+sub post_service_request {
+    my ($self, $service, $args) = @_;
+    die "No such service" unless $service;
+
+    my $crm_xref = "fms:" . $args->{attributes}->{fixmystreet_id};
+    my $payload = $self->process_service_request_args($crm_xref, $service, $args);
+    my $response = $self->ezytreev->update_enquiry($payload);
 
     if (!$response->is_success) {
         my $msg = decode_json($response->content);

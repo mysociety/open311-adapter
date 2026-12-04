@@ -12,9 +12,11 @@ BEGIN { $ENV{TEST_MODE} = 1; }
 set_fixed_time('2020-01-09T12:00:00Z');
 
 my $lwp = Test::MockModule->new('LWP::UserAgent');
+my @payloads;
 $lwp->mock(request => sub {
     my ($ua, $req) = @_;
     if ($req->uri =~ /UpdateEnquiry/) {
+        push @payloads, decode_json($req->content);
         return HTTP::Response->new(200, 'OK', [], '1001');
     } elsif($req->uri =~ /Enquiries\/Changes\/2020-01-01\/2020-01-30/) {
         return HTTP::Response->new(200, 'OK', [], encode_json(
@@ -84,6 +86,9 @@ my $endpoint_config = {
     category_mapping => {
         FallenTree => {
             name => "Fallen/damaged tree or branch",
+            create_field_overrides => {
+                'Priority' => 'HIGH',
+            },
         },
         TreeDebris => {
             name => "Tree debris",
@@ -289,6 +294,9 @@ subtest "POST service request OK" => sub {
     my $res = $endpoint->run_test_request(@request_data);
     ok $res->is_success, 'valid request'
         or diag $res->content;
+
+    my $payload = $payloads[0];
+    is $payload->{Priority}, 'HIGH', 'create_field_override applied';
 
     is_deeply decode_json($res->content),
         [ {
