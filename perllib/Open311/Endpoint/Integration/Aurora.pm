@@ -102,6 +102,32 @@ has trigger_status_mapping => (
     default => sub { $_[0]->endpoint_config->{trigger_status_mapping} }
 );
 
+=head2 maintenance_priority_mapping
+
+Optional table, per trigger in C<trigger_status_mapping>, of maintenance action
+priority categories and the status and external status code for the defect
+being recorded in that category, e.g.
+
+  maintenance_priority_mapping:
+    CS_PROMPT_REACTIVE_MAINTENANCE:
+      Cat 2M:
+        status: for_triage
+        external_status_code: CS_PROMPT_REACTIVE_MAINTENANCE_2M
+
+The category is the 'Cat ...' part of the action's C<PriorityName>, so
+'E - Cat 2M' and 'N - Cat 2M (G)' are both 'Cat 2M'.
+
+This applies to the action in the case's latest 'Prompted Maintenance ...'
+event, and the update is for that event, even if the action has since been
+ordered.
+
+=cut
+
+has maintenance_priority_mapping => (
+    is => 'lazy',
+    default => sub { $_[0]->endpoint_config->{maintenance_priority_mapping} }
+);
+
 =head2 unmapped_clearance_status
 
 Optional status for C<CS_CLEAR_CASE> updates whose C<ClearanceReasonCode> is
@@ -263,7 +289,8 @@ C<ClearanceReasonCode> mapped to an update status via the
 C<reverse_status_mapping>, and are skipped if the code is not present there
 (but see below); the code is passed on as the update's external status code. Updates for the
 other triggers take their status from C<trigger_status_mapping> and have the
-trigger name as their external status code.
+trigger name as their external status code, unless
+C<maintenance_priority_mapping> applies.
 
 Otherwise, the C<ClearanceReasonCode> is mapped to an update status via the
 C<reverse_status_mapping>, with the exception of updates via the
@@ -301,8 +328,10 @@ sub get_service_request_updates {
         next unless $trigger && $triggers->{$trigger};
         next if _skip_update_file($start, $end, $_->{Name});
         my $data = $self->aurora->fetch_update_file($_->{Name});
-        my ($state, $external_status_code) = $self->_status_for_trigger(
-            $trigger, $data->{Message}->{ClearanceReasonCode});
+        my ($state, $external_status_code, $event_index)
+            = $self->_status_for_maintenance_priority($trigger, $data->{Message});
+        ($state, $external_status_code) = $self->_status_for_trigger(
+            $trigger, $data->{Message}->{ClearanceReasonCode}) unless $state;
 
         my $desc = $trigger eq 'CS_CLEAR_CASE' ? ($data->{Message}->{ClearanceReasonPortalText} // '') : '';
         # The exported text from Aurora has newlines stripped so they have been escaped
@@ -314,8 +343,11 @@ sub get_service_request_updates {
             if $trigger eq 'CS_CLEAR_CASE' && $desc ne '';
         next unless $state;
 
-        my $id_no = @{$data->{Message}->{CaseEventHistory}};
-        my $external_update = pop @{$data->{Message}->{CaseEventHistory}};
+        # The update is for the case's latest event, unless for a maintenance priority.
+        my $events = $data->{Message}->{CaseEventHistory};
+        $event_index //= $#$events;
+        my $id_no = $event_index + 1;
+        my $external_update = $events->[$event_index];
         my $update_date = DateTime::Format::W3CDTF->parse_datetime($external_update->{EventDateTime})
                             ->set_nanosecond(0)
                             ->set_time_zone('UTC');
@@ -371,6 +403,25 @@ sub _status_for_trigger {
     # rather than the trigger name.
     return ('investigating', $clearance_code) if $trigger eq 'CS_INSPECTION_PROMPTED';
     return ($cleared_state, $clearance_code);
+}
+
+# For the action in the case's latest 'Prompted Maintenance ...' event, if its
+# priority category is in maintenance_priority_mapping for the trigger, returns
+# that category's status and external status code, and the event's index.
+sub _status_for_maintenance_priority {
+    my ($self, $trigger, $message) = @_;
+
+    my $priorities = ($self->maintenance_priority_mapping || {})->{$trigger} or return;
+    my $events = $message->{CaseEventHistory};
+    my ($index) = grep { ($events->[$_]->{EventName} // '') =~ /^Prompted Maintenance \d+$/ }
+        reverse 0 .. $#$events;
+    return unless defined $index;
+    my ($action_number) = $events->[$index]->{EventName} =~ /(\d+)$/;
+    my ($action) = grep { $_->{ActionNumber} eq $action_number } @{ $message->{MaintenanceActions} || [] };
+    my ($category) = (($action || {})->{PriorityName} // '') =~ /\b(Cat \w+)/ or return;
+    my $mapped = $priorities->{$category} or return;
+
+    return ($mapped->{status}, $mapped->{external_status_code}, $index);
 }
 
 sub _skip_update_file {
