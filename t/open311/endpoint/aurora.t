@@ -564,6 +564,87 @@ subtest "Get updates with unmapped clearance codes" => sub {
     ], 'unmapped clearances skipped when not configured';
 };
 
+subtest "Get updates with maintenance priority mapping" => sub {
+    my $mapped_endpoint = Open311::Endpoint::Integration::UK::Dummy->new(
+        trigger_status_mapping => {
+            CS_PROMPT_REACTIVE_MAINTENANCE => 'action_scheduled',
+            CS_MAINTENANCE_STARTED => 'in_progress',
+        },
+        maintenance_priority_mapping => {
+            CS_PROMPT_REACTIVE_MAINTENANCE => {
+                'Cat 1' => { status => 'planned', external_status_code => 'HIGH' },
+                'Cat 2M' => { status => 'for_triage', external_status_code => 'MEDIUM' },
+                'Cat 2L' => { status => 'closed', external_status_code => 'LOW' },
+            },
+        },
+    );
+
+    # Filename => [ case number, [ events ], [ action number, priority ]... ]
+    # Events are given as names, one minute apart from 09:00.
+    my @files = (
+        [ '20251202_09000000_1_CS_PROMPT_REACTIVE_MAINTENANCE.json' => 'FMS-31',
+            [ 'Created', 'Prompted Maintenance 3613' ], [ 3613, 'E - Cat 2M' ] ],
+        [ '20251202_09010000_2_CS_PROMPT_REACTIVE_MAINTENANCE.json' => 'FMS-32',
+            [ 'Created', 'Prompted Maintenance 3549' ], [ 3549, 'F - Cat 2L' ] ],
+        # Matched by category, whatever the rest of the priority name.
+        [ '20251202_09020000_3_CS_PROMPT_REACTIVE_MAINTENANCE.json' => 'FMS-33',
+            [ 'Created', 'Prompted Maintenance 3600' ], [ 3600, 'N - Cat 2M (G)' ] ],
+        # Ordered straight away: the update is still for the prompt, as
+        # ordering has its own trigger.
+        [ '20251202_09030000_4_CS_PROMPT_REACTIVE_MAINTENANCE.json' => 'FMS-34',
+            [ 'Created', 'Prompted Maintenance 3535', 'Ordered Maintenance 3535' ],
+            [ 3535, 'A - Cat 1 (ECO) SRN' ] ],
+        # The latest prompted action is used.
+        [ '20251202_09040000_5_CS_PROMPT_REACTIVE_MAINTENANCE.json' => 'FMS-35',
+            [ 'Created', 'Prompted Maintenance 3589', 'Prompted Maintenance 3590' ],
+            [ 3589, 'F - Cat 2L' ], [ 3590, 'E - Cat 2M' ] ],
+        # Otherwise the trigger's usual update: a category without a mapping
+        # (that starts like a mapped one), an action not on the case, and a
+        # trigger without a maintenance priority mapping.
+        [ '20251202_09050000_6_CS_PROMPT_REACTIVE_MAINTENANCE.json' => 'FMS-36',
+            [ 'Created', 'Prompted Maintenance 3601' ], [ 3601, 'Z - Cat 10' ] ],
+        [ '20251202_09060000_7_CS_PROMPT_REACTIVE_MAINTENANCE.json' => 'FMS-37',
+            [ 'Created', 'Prompted Maintenance 9999' ], [ 3613, 'E - Cat 2M' ] ],
+        [ '20251202_09070000_8_CS_MAINTENANCE_STARTED.json' => 'FMS-38',
+            [ 'Created', 'Prompted Maintenance 3613', 'Started Maintenance 3613' ], [ 3613, 'E - Cat 2M' ] ],
+    );
+    my $list = '<EnumerationResults><Blobs>'
+        . join('', map { "<Blob><Name>$_->[0]</Name></Blob>" } @files)
+        . '</Blobs><NextMarker /></EnumerationResults>';
+
+    my $mock_ua = Test::MockModule->new('LWP::UserAgent');
+    $mock_ua->mock('request', sub {
+        my $uri = "" . $_[1]->uri;
+        return HTTP::Response->new(200, 'OK', [], $list) if $uri =~ /restype/;
+        my ($file) = grep { $uri =~ /\Q$_->[0]\E/ } @files;
+        my (undef, $case, $events, @actions) = @$file;
+        my $minute = 0;
+        return HTTP::Response->new(200, 'OK', [], encode_json({ Message => {
+            CaseNumber => $case,
+            ClearanceReasonCode => '',
+            CaseEventHistory => [ map { {
+                EventName => $_, EventDateTime => sprintf('2025-12-02T09:%02d:00Z', $minute++),
+            } } @$events ],
+            MaintenanceActions => [ map { { ActionNumber => $_->[0], PriorityName => $_->[1] } } @actions ],
+        } }));
+    });
+
+    my $res = $mapped_endpoint->run_test_request(GET => '/servicerequestupdates.json');
+    ok $res->is_success, 'valid request' or diag $res->content;
+
+    is_deeply [ map { [ @$_{qw(update_id status external_status_code updated_datetime)} ] }
+        @{ decode_json($res->content) } ], [
+        [ 'FMS-31_2', 'for_triage', 'MEDIUM', '2025-12-02T09:01:00Z' ],
+        [ 'FMS-32_2', 'closed', 'LOW', '2025-12-02T09:01:00Z' ],
+        [ 'FMS-33_2', 'for_triage', 'MEDIUM', '2025-12-02T09:01:00Z' ],
+        [ 'FMS-34_2', 'planned', 'HIGH', '2025-12-02T09:01:00Z' ],
+        [ 'FMS-35_3', 'for_triage', 'MEDIUM', '2025-12-02T09:02:00Z' ],
+        [ 'FMS-36_2', 'action_scheduled', 'CS_PROMPT_REACTIVE_MAINTENANCE', '2025-12-02T09:01:00Z' ],
+        [ 'FMS-37_2', 'action_scheduled', 'CS_PROMPT_REACTIVE_MAINTENANCE', '2025-12-02T09:01:00Z' ],
+        [ 'FMS-38_3', 'in_progress', 'CS_MAINTENANCE_STARTED', '2025-12-02T09:02:00Z' ],
+    ];
+};
+
 subtest "Handle update filenames query pagination" => sub {
     my $page1 = <<'XML';
 <?xml version="1.0" encoding="utf-8"?>

@@ -897,7 +897,7 @@ subtest "POST Aurora update OK" => sub {
 };
 
 subtest "GET Aurora updates OK" => sub {
-    # Filename => [ case number, clearance code ]
+    # Filename => [ case number, clearance code, maintenance priority ]
     my @files = (
         [ '20261101_09000000_1_CS_CHANGE_QUEUE.json' => 101, '' ],
         [ '20261101_09010000_2_CS_PROMPT_REACTIVE_MAINTENANCE.json' => 102, '' ],
@@ -912,9 +912,15 @@ subtest "GET Aurora updates OK" => sub {
         [ '20261101_09100000_11_CS_CLEAR_CASE.json' => 111, 'C07' ],
         # An unmapped clearance code: text only, no change of status.
         [ '20261101_09110000_12_CS_CLEAR_CASE.json' => 112, 'C99' ],
+        # Maintenance prompted, by priority.
+        [ '20261101_09120000_13_CS_PROMPT_REACTIVE_MAINTENANCE.json' => 113, '', 'A - Cat 1 (ECO) SRN' ],
+        [ '20261101_09130000_14_CS_PROMPT_REACTIVE_MAINTENANCE.json' => 114, '', 'E - Cat 2M' ],
+        [ '20261101_09140000_15_CS_PROMPT_REACTIVE_MAINTENANCE.json' => 115, '', 'F - Cat 2L' ],
+        [ '20261101_09150000_16_CS_ORDER_MAINTENANCE.json' => 116, '', 'E - Cat 2M' ],
+        [ '20261101_09160000_17_CS_MAINTENANCE_ABANDONED.json' => 117, '', 'E - Cat 2M' ],
         # Not produced: triggers not listed.
-        [ '20261101_09120000_13_CS_RE_QUEUE.json' => 113, 'C10' ],
-        [ '20261101_09130000_14_CS_RECORD_CONTACT_EVENT.json' => 114, 'C10' ],
+        [ '20261101_09170000_18_CS_RE_QUEUE.json' => 118, 'C10' ],
+        [ '20261101_09180000_19_CS_RECORD_CONTACT_EVENT.json' => 119, 'C10' ],
     );
     $aurora_int->mock('fetch_update_filenames', sub { map { { Name => $_->[0] } } @files });
     $aurora_int->mock('fetch_update_file', sub {
@@ -925,8 +931,9 @@ subtest "GET Aurora updates OK" => sub {
             ClearanceReasonPortalText => 'Text for the customer\nSecond line',
             CaseEventHistory => [
                 { EventDateTime => '2026-11-01T08:00:00.123Z' },
-                { EventDateTime => '2026-11-01T09:00:00.123Z' },
+                { EventDateTime => '2026-11-01T09:00:00.123Z', EventName => 'Prompted Maintenance 1' },
             ],
+            MaintenanceActions => [ { ActionNumber => 1, PriorityName => $file->[3] } ],
         } };
     });
     # Other integrations' updates are not of interest here.
@@ -961,6 +968,11 @@ subtest "GET Aurora updates OK" => sub {
         [ 'Aurora-110', 'Aurora-110_2', 'no_further_action', 'C09', $text, $time ],
         [ 'Aurora-111', 'Aurora-111_2', 'not_councils_responsibility', 'C07', $text, $time ],
         [ 'Aurora-112', 'Aurora-112_2', 'unchanged', 'C99', $text, $time ],
+        [ 'Aurora-113', 'Aurora-113_2', 'planned', 'CS_PROMPT_REACTIVE_MAINTENANCE_1C', '', $time ],
+        [ 'Aurora-114', 'Aurora-114_2', 'for_triage', 'CS_PROMPT_REACTIVE_MAINTENANCE_2M', '', $time ],
+        [ 'Aurora-115', 'Aurora-115_2', 'closed', 'CS_PROMPT_REACTIVE_MAINTENANCE_2L', '', $time ],
+        [ 'Aurora-116', 'Aurora-116_2', 'action_scheduled', 'CS_ORDER_MAINTENANCE', '', $time ],
+        [ 'Aurora-117', 'Aurora-117_2', 'closed', 'CS_MAINTENANCE_ABANDONED', '', $time ],
     ], 'updates for configured triggers and clearance codes';
 
     $aurora_int->unmock('fetch_update_filenames');
