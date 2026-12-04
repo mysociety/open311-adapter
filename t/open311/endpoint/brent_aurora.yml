@@ -45,3 +45,23 @@ trigger_status_mapping:
   CS_INSPECTION_PROMPTED: investigating
   CS_CANCEL: cancelled
   CS_MAINTENANCE_COMPLETED: fixed
+  CS_ORDER_MAINTENANCE: action_scheduled
+  CS_MAINTENANCE_ABANDONED: closed
+
+# For the triggers listed, the status and external status code for a defect
+# recorded in each maintenance priority category (the 'Cat ...' part of the
+# priority name, so 'D - Cat 2H' and 'L - Cat 2H (G)' are both 'Cat 2H').
+maintenance_priority_mapping:
+  CS_PROMPT_REACTIVE_MAINTENANCE:
+    "Cat 1":
+      status: planned
+      external_status_code: CS_PROMPT_REACTIVE_MAINTENANCE_1C
+    "Cat 2H":
+      status: planned
+      external_status_code: CS_PROMPT_REACTIVE_MAINTENANCE_2H
+    "Cat 2M":
+      status: for_triage
+      external_status_code: CS_PROMPT_REACTIVE_MAINTENANCE_2M
+    "Cat 2L":
+      status: closed
+      external_status_code: CS_PROMPT_REACTIVE_MAINTENANCE_2L
