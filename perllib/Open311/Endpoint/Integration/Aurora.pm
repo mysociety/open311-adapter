@@ -481,11 +481,14 @@ sub _upload_media_as_attachments {
     foreach (@{$args->{media_url}}) {
         my $response = $ua->get($_);
         if ($response->is_success) {
-            push @$attachments, {
+            my $attachment = {
                 id => $self->aurora->upload_attachment_from_response_and_get_id($response),
                 name => $response->filename,
-                externalUrl => $_,
             };
+            if ($self->endpoint_config->{include_external_url}) {
+                $attachment->{externalUrl} = $_;
+            }
+            push @$attachments, $attachment;
         } else {
             $self->logger->warn("Unable to download media " . $_);
         }
