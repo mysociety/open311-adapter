@@ -25,7 +25,8 @@
             "publish_on_fms_c": "1",
             "sync_status": "unsynced",
             "last_sync_date": "2026-08-03T15:28:45+01:00",
-            "id": "2354556-8ccc-1111-b0e9-a0d3d106b144"
+            "id": "2354556-8ccc-1111-b0e9-a0d3d106b144",
+            "crt_incidents_number": 67890
         },
         {
             "name": "Unknown status",
@@ -38,7 +39,8 @@
             "latitude": 10,
             "longitude": -1,
             "last_sync_date": "2026-08-03T16:00:00+01:00",
-            "id": "unknown-status-incident"
+            "id": "unknown-status-incident",
+            "crt_incidents_number": 67891
         }
     ]
 }

@@ -292,12 +292,12 @@ sub post_service_request {
     $args->{attributes}{category} = $self->category_mapping->{$service->description};
 
     $self->_do_login;
-    my $incident_id = $self->_create_incident($args);
-    my $case_id = $self->_create_case($args, $incident_id);
+    my $incident = $self->_create_incident($args);
+    $self->_create_case($args, $incident->{id});
 
     return $self->new_request(
-                              service_request_id => "$incident_id",
-                             );
+        service_request_id => "$incident->{crt_incidents_number}",
+    );
 };
 
 sub _map_region {
@@ -349,13 +349,11 @@ sub _create_incident {
                           media_url => $args->{media_url}->[0] ? join(',', @{ $args->{media_url} }) : '',
                          };
 
-    my $response = $self->rest->api_call(
-                                          call => $self->api_calls->{incidents},
-                                          headers => $self->headers,
-                                          body => $serviceRequest,
-                                         );
-
-    return $response->{id};
+    return $self->rest->api_call(
+        call => $self->api_calls->{incidents},
+        headers => $self->headers,
+        body => $serviceRequest,
+    );
 }
 
 sub _create_case {
@@ -492,7 +490,7 @@ sub get_service_requests {
         push @reports, $self->new_request(
                                           service => $self->service($service_code),
                                           status => $status,
-                                          service_request_id => $incident->{id},
+                                          service_request_id => "$incident->{crt_incidents_number}",
                                           title => $incident->{name},
                                           description => $incident->{description},
                                           # FMS skips reports updated outside its fetch window,
@@ -530,7 +528,7 @@ sub get_service_request_updates {
             status => $status,
             external_status_code => $update->{status},
             update_id => $update_id_formatted,
-            service_request_id => $update->{id},
+            service_request_id => "$update->{crt_incidents_number}",
             description => $update->{public_description_c} // "",
             updated_datetime => $date,
             # Any edit bumps date_modified, so let FMS drop repeats of its latest update
