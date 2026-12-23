@@ -37,7 +37,10 @@ $lwp->mock(request => sub {
     } elsif ($req->uri =~ /Incidents$/) {
         $posted_incident = decode_json($req->content);
         is $req->header('Authorization'),'Bearer OpenSesame', 'Authorisation header set';
-        return HTTP::Response->new(200, 'OK', [], encode_json({ 'id' => 'incident-12345' }));
+        return HTTP::Response->new(200, 'OK', [], encode_json({
+            id => 'incident-12345',
+            crt_incidents_number => 67890,
+        }));
     } elsif ($req->uri =~ /Incidents\?filter/) {
         $incident_search_uri = URI->new($req->uri);
         is $req->header('Authorization'),'Bearer OpenSesame', 'Authorisation header set';
@@ -187,7 +190,7 @@ subtest "POST report" => sub {
 
     my $res = post_report();
     is $res->code, 200, 'Report submitted ok';
-    is_deeply decode_json($res->content), [ { service_request_id => 'incident-12345' } ], 'Id from the Incident';
+    is_deeply decode_json($res->content), [ { service_request_id => '67890' } ], 'Incident number returned to FMS';
     is_deeply $posted_incident, {
       'longitude' => '0.1',
       'fms_category' => 'aqueduct',
@@ -321,7 +324,7 @@ subtest "GET report" => sub {
                                             "status" => "open",
                                             "service_code" => "FallenTrees",
                                             "address_id" => "",
-                                            "service_request_id" => "2354556-8ccc-1111-b0e9-a0d3d106b144",
+                                            "service_request_id" => "67890",
                                             "lat" => 10,
                                             "address" => "",
                                             "updated_datetime" => "2026-08-03T14:28:45+01:00",
@@ -332,7 +335,7 @@ subtest "GET report" => sub {
                                             "service_name" => "Fallen trees (CRT: Blocked towpath)",
                                             "requested_datetime" =>"2026-07-31T15:28:45+01:00"
                                            }
-                                          ], 'Id from the Case record, incident with unmapped status skipped';
+                                          ], 'Incident number returned, incident with unmapped status skipped';
 };
 
 subtest "GET reports skips incidents that don't match a service" => sub {
@@ -347,22 +350,24 @@ subtest "GET reports skips incidents that don't match a service" => sub {
     $sugar->mock(_get_modified_incidents => sub { { records => [
         { %incident, id => 'no-category', fms_category => '', fms_subcategory => '' },
         { %incident, id => 'no-subcategory', fms_category => 'towpath', fms_subcategory => '' },
-        { %incident, id => 'matched', fms_category => 'towpath', fms_subcategory => 'fallen_tree' },
+        { %incident, id => 'matched', crt_incidents_number => 123, fms_category => 'towpath', fms_subcategory => 'fallen_tree' },
     ] } });
 
     my $res = $canals_endpoint->run_test_request(
         GET => 'requests.json?jurisdiction_id=dummy&start_date=2019-01-02T00:00:00Z&end_date=2019-01-01T02:00:00Z',
     );
     is $res->code, 200, 'Reports fetched for FMS';
-    is_deeply [ map { $_->{service_request_id} } @{ decode_json($res->content) } ], [ 'matched' ],
+    is_deeply [ map { $_->{service_request_id} } @{ decode_json($res->content) } ], [ '123' ],
         'Incidents without a matching service skipped';
 };
 
 subtest "GET reports with statuses beyond open and closed" => sub {
     my $sugar = Test::MockModule->new('Open311::Endpoint::Integration::Sugar');
+    my $number = 100;
     $sugar->mock(_get_modified_incidents => sub { { records => [
         map { {
             id => $_,
+            crt_incidents_number => ++$number,
             status => $_,
             fms_category => 'towpath',
             fms_subcategory => 'fallen_tree',
@@ -378,7 +383,7 @@ subtest "GET reports with statuses beyond open and closed" => sub {
     );
     is $res->code, 200, 'Reports fetched for FMS';
     is_deeply { map { $_->{service_request_id} => $_->{status} } @{ decode_json($res->content) } },
-        { in_progress => 'in_progress', under_review => 'investigating', resolved => 'fixed' },
+        { 101 => 'in_progress', 102 => 'investigating', 103 => 'fixed' },
         'Sugar statuses mapped to extended Open311 statuses';
 };
 
@@ -406,27 +411,28 @@ subtest "GET report updates" => sub {
             'description' => 'Tree has been cleared from the towpath',
             'media_url' => '',
             'extras' => { 'latest_data_only' => 1 },
-            'service_request_id' => '2354556-8ccc-1111-b0e9-a0d3d106b144'
+            'service_request_id' => '67890'
           }
         ], 'Update fetched, incident with unmapped status skipped';
 };
 
 subtest "GET report updates across several pages" => sub {
     my $incident = sub { {
-        id => $_[0],
+        id => "incident-$_[0]",
+        crt_incidents_number => $_[0],
         status => 'open',
         date_modified => '2026-08-03T14:28:45+01:00',
     } };
     $incident_pages = {
-        0 => { next_offset => 2, records => [ $incident->('first'), $incident->('second') ] },
-        2 => { next_offset => -1, records => [ $incident->('third') ] },
+        0 => { next_offset => 2, records => [ $incident->(101), $incident->(102) ] },
+        2 => { next_offset => -1, records => [ $incident->(103) ] },
     };
 
     my $res = $canals_endpoint->run_test_request(
         GET => 'servicerequestupdates.json?jurisdiction_id=dummy&start_date=2026-08-03T13:00:00Z&end_date=2026-08-03T15:00:00Z',
     );
     is $res->code, 200, 'Updates fetched for FMS';
-    is_deeply [ map { $_->{service_request_id} } @{ decode_json($res->content) } ], [ 'first', 'second', 'third' ],
+    is_deeply [ map { $_->{service_request_id} } @{ decode_json($res->content) } ], [ '101', '102', '103' ],
         'Incidents from every page fetched';
 
     $incident_pages = undef;
